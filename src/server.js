@@ -95,6 +95,27 @@ app.use('/api/employees', employeeRoutes);
 app.use('/api/holidays', holidayRoutes);
 app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/payroll', payrollRoutes);
+
+// Direct Android APK status & Chrome download endpoint (place built APK at backend/public/downloads/knooviq-attendance.apk)
+import { existsSync } from 'node:fs';
+const apkFilePath = fileURLToPath(new URL('../public/downloads/knooviq-attendance.apk', import.meta.url));
+app.get('/api/app-download/status', (req, res) => {
+  const apkAvailable = existsSync(apkFilePath);
+  res.json({
+    success: true,
+    apkAvailable,
+    apkUrl: apkAvailable ? '/downloads/knooviq-attendance.apk' : null,
+  });
+});
+app.get('/downloads/knooviq-attendance.apk', (req, res) => {
+  if (!existsSync(apkFilePath)) {
+    return res.status(404).json({ success: false, error: 'Android APK has not been uploaded to the server yet.' });
+  }
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Disposition', 'attachment; filename="knooviq-attendance.apk"');
+  return res.sendFile(apkFilePath);
+});
+
 app.use('/api', (req, res) => res.status(404).json({ success: false, error: 'API endpoint not found.' }));
 
 // Serve built frontend
