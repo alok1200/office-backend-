@@ -118,6 +118,45 @@ app.get('/downloads/knooviq-attendance.apk', (req, res) => {
 
 app.use('/api', (req, res) => res.status(404).json({ success: false, error: 'API endpoint not found.' }));
 
+// PWA & Store verification well-known endpoints (Android TWA Digital Asset Links + Web App Origin Association)
+app.get('/.well-known/web-app-origin-association', (req, res) => {
+  const proto = req.get('x-forwarded-proto')?.split(',')[0]?.trim() || req.protocol || 'https';
+  const host = req.get('host');
+  const origin = host ? `${proto}://${host}` : 'https://knooviq-attendance.onrender.com';
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.json({
+    web_apps: [
+      {
+        web_app_identity: `${origin}/?source=pwa`,
+      },
+    ],
+  });
+});
+
+app.get('/.well-known/assetlinks.json', (req, res) => {
+  const packageName = process.env.ANDROID_PACKAGE_NAME?.trim() || 'com.knooviq.attendance';
+  const fingerprints = (process.env.ANDROID_SHA256_CERT_FINGERPRINTS || '')
+    .split(',')
+    .map((fp) => fp.trim())
+    .filter(Boolean);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  if (!fingerprints.length) {
+    return res.json([]);
+  }
+  return res.json([
+    {
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: {
+        namespace: 'android_app',
+        package_name: packageName,
+        sha256_cert_fingerprints: fingerprints,
+      },
+    },
+  ]);
+});
+
 // Serve built frontend
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
