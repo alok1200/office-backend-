@@ -116,6 +116,14 @@ const ASSET_CONDITIONS = ['NEW', 'GOOD', 'FAIR', 'POOR'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const EMPLOYEE_ID_TAKEN = 'This employee ID is already taken.';
+const EMAIL_TAKEN = 'That email address is already in use.';
+const uniqueConflictMessages = new Map([
+  ['employees_employee_id_key', EMPLOYEE_ID_TAKEN],
+  ['idx_employees_code_casefold', EMPLOYEE_ID_TAKEN],
+  ['employees_email_key', EMAIL_TAKEN],
+  ['idx_employees_email_casefold', EMAIL_TAKEN],
+  ['idx_company_assets_active_tag', 'That asset tag is already in use.']
+]);
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 const text = (value, max, label, required = false) => {
   const v = String(value ?? '').trim();
@@ -127,6 +135,26 @@ function newEmployeeId(value) {
   const raw = typeof value === 'string' || Number.isSafeInteger(value) ? String(value).trim() : '';
   if (!/^(?:KI)?[0-9]{6}$/i.test(raw)) fail('Enter six digits or a KI employee ID such as KI123456.');
   return `KI${raw.slice(-6)}`;
+}
+async function allocateEmployeeId(client) {
+  // Keep the lookup and insert atomic with respect to employee account writes.
+  await client.query('LOCK TABLE employees IN EXCLUSIVE MODE');
+  const { rows: [candidate] } = await client.query(`
+    WITH used_numbers AS (
+      SELECT RIGHT(employee_id, 6)::int AS number
+      FROM employees
+      WHERE employee_id ~* '^KI[0-9]{6}$'
+    )
+    SELECT MIN(candidate.number) AS number
+    FROM (
+      SELECT 1 AS number
+      UNION ALL
+      SELECT number + 1 FROM used_numbers WHERE number < 999999
+    ) candidate
+    WHERE NOT EXISTS (SELECT 1 FROM used_numbers WHERE number = candidate.number)
+  `);
+  if (candidate.number == null) fail('No employee IDs are available for automatic assignment.', 409);
+  return newEmployeeId(String(candidate.number).padStart(6, '0'));
 }
 function phoneNumber(value, label, previous) {
   const raw = text(value, 50, label);
@@ -144,12 +172,8 @@ const dateValue = (value, label, required = false) => {
   return v;
 };
 const respondError = (res, error) => {
-  if (error.code === '23505') {
-    const constraint = error.constraint || '';
-    const message = constraint.includes('email') ? 'That email address is already in use.'
-      : constraint.includes('asset') ? 'That asset tag is already in use.' : EMPLOYEE_ID_TAKEN;
-    return res.status(409).json({ success: false, error: message });
-  }
+  const conflict = error.code === '23505' && uniqueConflictMessages.get(error.constraint);
+  if (conflict) return res.status(409).json({ success: false, error: conflict });
   return res.status(error.status || 500).json({ success: false, error: error.status ? error.message : 'Could not complete the employee operation. Please retry.' });
 };
 function validateAsset(raw, joiningDate) {
@@ -223,7 +247,9 @@ async function createAccount(req, res, accountRole) {
     const address = text(b.address, 500, 'Address');
     const emergency_contact_name = text(b.emergency_contact_name, 150, 'Emergency contact name');
     const emergency_contact_phone = phoneNumber(b.emergency_contact_phone, 'Emergency contact number');
-    const employee_id = newEmployeeId(b.employee_id);
+    const autoAssignId = accountRole === 'HR_ADMIN' &&
+      (b.employee_id == null || (typeof b.employee_id === 'string' && !b.employee_id.trim()));
+    const suppliedEmployeeId = autoAssignId ? null : newEmployeeId(b.employee_id);
     const custom_fields = validateCustomFields(b.custom_fields);
     if (b.assets != null && !Array.isArray(b.assets)) fail('Assets must be a list.');
     const rawAssets = b.assets || [];
@@ -237,13 +263,14 @@ async function createAccount(req, res, accountRole) {
 
     client = await pool.connect();
     await client.query('BEGIN');
+    const employee_id = suppliedEmployeeId ?? await allocateEmployeeId(client);
     const { rows: [duplicate] } = await client.query(
       `SELECT EXISTS (SELECT FROM employees WHERE LOWER(employee_id) = LOWER($1)) AS id_taken,
               EXISTS (SELECT FROM employees WHERE LOWER(email) = LOWER($2)) AS email_taken`,
       [employee_id, email]
     );
     if (duplicate.id_taken) fail(EMPLOYEE_ID_TAKEN, 409);
-    if (duplicate.email_taken) fail('That email address is already in use.', 409);
+    if (duplicate.email_taken) fail(EMAIL_TAKEN, 409);
     const dept = (await client.query('SELECT id, name FROM departments WHERE LOWER(name) = LOWER($1)', [department_name])).rows[0];
     const office = (await client.query('SELECT id FROM office_locations WHERE is_primary = true AND is_active = true LIMIT 1')).rows[0];
     const employee = (await client.query(
