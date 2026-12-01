@@ -449,11 +449,13 @@ export async function deleteEmployee(req, res) {
     if (req.user.role === 'HR_ADMIN' && target.role !== 'EMPLOYEE') fail('HR Admin can only delete Employee accounts.', 403);
     if (req.user.role === 'SUPER_ADMIN' && target.role !== 'HR_ADMIN') fail('Super Admin can only delete HR Admin accounts here.', 403);
 
-    // Clear password credentials and release the email address while keeping audit/attendance foreign keys intact.
-    const archivedEmail = `deleted-${id}-${Date.now()}@deleted.local`;
+    // Clear password credentials and release both the email address and employee_id so they can be reused while keeping audit/attendance foreign keys intact.
+    const archivedStamp = Date.now();
+    const archivedEmail = `deleted-${id}-${archivedStamp}@deleted.local`;
+    const archivedEmployeeId = `DEL-${id}-${archivedStamp.toString(36)}`;
     await client.query(
-      'UPDATE employees SET is_active = false, email = $1, password_hash = NULL, password_salt = NULL, can_record_attendance = false, attendance_enabled = false, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
-      [archivedEmail, id]
+      'UPDATE employees SET is_active = false, email = $1, employee_id = $2, password_hash = NULL, password_salt = NULL, can_record_attendance = false, attendance_enabled = false, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
+      [archivedEmail, archivedEmployeeId, id]
     );
     const auditAction = target.role === 'HR_ADMIN' ? 'DELETE_HR_ADMIN' : 'DELETE_EMPLOYEE';
     await client.query(
