@@ -1,8 +1,9 @@
 import { dateKey } from './superAdminRequestPolicy.js';
 import { plannedRequestForDate, resolveAttendanceStatus } from './plannedAttendance.js';
+import { integerInput } from '../utils/inputTypes.js';
 export const indiaDate = (value = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(value);
 export function reportPeriod(input) {
-  const year = Number(input.year), month = Number(input.month);
+  const year = integerInput(input.year), month = integerInput(input.month);
   if (!Number.isInteger(year) || year < 2000 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) throw Object.assign(new Error('Choose a valid year and month.'), { status: 400 });
   const prefix = `${year}-${String(month).padStart(2, '0')}`;
   return { year, month, first: `${prefix}-01`, last: `${prefix}-${new Date(Date.UTC(year, month, 0)).getUTCDate()}`, prefix };

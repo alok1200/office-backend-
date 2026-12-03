@@ -4,6 +4,7 @@ import { buildPayrollPreview, rupeesToPaise } from '../services/payrollCalculato
 import { createPaymentAdapter, providerConfigStatus, validateBankDetails } from '../services/paymentProvider.js';
 import { enqueuePayrollPayments, reconcileWebhookEvent } from '../services/payrollPaymentWorker.js';
 import { csvExport, xlsxExport } from '../utils/reportExport.js';
+import { integerInput } from '../utils/inputTypes.js';
 
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 const respondError = (res, err) => res.status(err.status || 500).json({
@@ -12,7 +13,7 @@ const respondError = (res, err) => res.status(err.status || 500).json({
   ...(err.details ? { details: err.details } : {}),
 });
 const validDate = (val, label) => {
-  const s = String(val ?? '').trim();
+  const s = typeof val === 'string' ? val.trim() : '';
   const date = new Date(`${s}T00:00:00Z`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || s.startsWith('0000') || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== s) {
     fail(`${label} must be a valid YYYY-MM-DD date.`);
@@ -20,7 +21,7 @@ const validDate = (val, label) => {
   return s;
 };
 const safeId = (val, label = 'ID') => {
-  const n = Number(val);
+  const n = integerInput(val);
   if (!Number.isSafeInteger(n) || n <= 0) fail(`Invalid ${label}.`);
   return n;
 };
@@ -59,9 +60,8 @@ async function loadCalculationContext(period) {
 export async function getPayrollDashboard(req, res) {
   try {
     const today = indiaDate();
-    const year = Number(req.query.year || today.slice(0, 4));
-    const month = Number(req.query.month || today.slice(5, 7));
-    const period = reportPeriod({ year, month });
+    const period = reportPeriod({ year: req.query.year ?? today.slice(0, 4), month: req.query.month ?? today.slice(5, 7) });
+    const { year, month } = period;
 
     if (req.user.role === 'EMPLOYEE') {
       const [salRes, latestRes, histRes] = await Promise.all([
@@ -217,11 +217,11 @@ export async function upsertEmployeeSalary(req, res) {
   try {
     const employeeId = safeId(req.params.employeeId, 'employee ID');
     const monthlySalaryPaise = req.body.monthly_salary_paise !== undefined
-      ? Number(req.body.monthly_salary_paise)
+      ? integerInput(req.body.monthly_salary_paise)
       : rupeesToPaise(req.body.monthly_salary);
     if (!Number.isSafeInteger(monthlySalaryPaise) || monthlySalaryPaise <= 0) fail('Monthly salary must be a positive amount.');
-    const effectiveFrom = validDate(req.body.effective_from || indiaDate(), 'Effective from date');
-    const updateReason = String(req.body.update_reason || '').trim();
+    const effectiveFrom = validDate(req.body.effective_from ?? indiaDate(), 'Effective from date');
+    const updateReason = typeof req.body.update_reason === 'string' ? req.body.update_reason.trim() : '';
     if (updateReason.length < 3 || updateReason.length > 500) fail('Provide an update reason of 3–500 characters.');
 
     client = await pool.connect();

@@ -5,6 +5,7 @@ const fail = (message, status = 400) => { throw Object.assign(new Error(message)
 export function planDecision(request, payload, context, now = new Date()) {
   if (!request || request.status !== 'PENDING') fail('This request is no longer pending. Refresh the list.', 409);
   if (!['APPROVED', 'REJECTED'].includes(payload.status)) fail('Choose Approve or Reject.');
+  if (payload.note != null && typeof payload.note !== 'string') fail('Provide the review note as text.');
   const hrTicket = request.metadata?.workflow === CORRECTION_WORKFLOW;
   const requestedStatus = hrTicket && ALLOWED_TICKET_STATUSES.includes(request.metadata?.requested_status) ? request.metadata.requested_status : null;
   const rawNote = typeof payload.note === 'string' ? payload.note.trim() : '';

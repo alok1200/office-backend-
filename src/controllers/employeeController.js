@@ -126,7 +126,8 @@ const uniqueConflictMessages = new Map([
 ]);
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 const text = (value, max, label, required = false) => {
-  const v = String(value ?? '').trim();
+  if (value != null && typeof value !== 'string') fail(`${label} must be text.`);
+  const v = value?.trim() ?? '';
   if (required && !v) fail(`${label} is required.`);
   if (v.length > max) fail(`${label} must be at most ${max} characters.`);
   return v || null;
@@ -166,7 +167,8 @@ function phoneNumber(value, label, previous) {
   return number;
 }
 const dateValue = (value, label, required = false) => {
-  const v = String(value ?? '').trim();
+  if (value != null && typeof value !== 'string') fail(`${label} must be a valid date.`);
+  const v = value?.trim() ?? '';
   if (!v) { if (required) fail(`${label} is required.`); return null; }
   if (!DATE_RE.test(v) || Number.isNaN(new Date(`${v}T00:00:00Z`).getTime()) || new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) !== v) fail(`${label} must be a valid date.`);
   return v;
@@ -177,9 +179,9 @@ const respondError = (res, error) => {
   return res.status(error.status || 500).json({ success: false, error: error.status ? error.message : 'Could not complete the employee operation. Please retry.' });
 };
 function validateAsset(raw, joiningDate) {
-  const asset_type = String(raw?.asset_type || '').toUpperCase();
+  const asset_type = text(raw?.asset_type, 30, 'Asset type')?.toUpperCase();
   if (!ASSET_TYPES.includes(asset_type)) fail(`Asset type must be one of: ${ASSET_TYPES.join(', ')}.`);
-  const condition = String(raw?.condition || 'GOOD').toUpperCase();
+  const condition = text(raw?.condition, 30, 'Asset condition')?.toUpperCase() || 'GOOD';
   if (!ASSET_CONDITIONS.includes(condition)) fail(`Asset condition must be one of: ${ASSET_CONDITIONS.join(', ')}.`);
   const issued_date = dateValue(raw?.issued_date, 'Asset issue date') || joiningDate || new Date().toISOString().slice(0, 10);
   return {
@@ -236,7 +238,7 @@ async function createAccount(req, res, accountRole) {
     const last_name = text(b.last_name, 100, 'Last name', true);
     const email = text(b.email, 255, 'Email', true).toLowerCase();
     if (!EMAIL_RE.test(email)) fail('Enter a valid email address.');
-    const password = String(b.password || '');
+    const password = typeof b.password === 'string' ? b.password : '';
     if (password.length < 8 || password.length > 128) fail('Temporary password must be 8–128 characters.');
     const department_name = text(b.department_name, 100, 'Department', true);
     const designation = text(b.designation, 100, 'Designation', true);
@@ -384,7 +386,7 @@ export async function resetEmployeePassword(req, res) {
   try {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id <= 0) fail('Invalid employee ID.');
-    const password = String(req.body?.password || '');
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (password.length < 8 || password.length > 128) fail('New password must be 8–128 characters.');
 
     const { hashPassword, revokeUserSessions, clearRateLimitForIdentifiers } = await import('../utils/security.js');

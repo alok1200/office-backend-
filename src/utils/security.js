@@ -125,6 +125,13 @@ function getJwtTtlSeconds() {
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_JWT_TTL_SECONDS;
 }
 
+const EMPLOYEE_SESSION_SECONDS = 30 * 60;
+
+export function sessionExpiryForRole(session, role) {
+  if (role !== 'EMPLOYEE') return session.expiresAt;
+  return Math.min(session.expiresAt, (session.iat + EMPLOYEE_SESSION_SECONDS) * 1000);
+}
+
 function base64UrlEncode(input) {
   return Buffer.from(input).toString('base64url');
 }
@@ -232,11 +239,12 @@ export function verifyJwt(token) {
 export function createSession(userId, claims = {}) {
   pruneRevokedTokens();
   const numericId = Number(userId);
+  const ttlSeconds = getJwtTtlSeconds();
   const { token, payload } = signJwt({
     sub: numericId,
     ...(claims.role ? { role: claims.role } : {}),
     ...(claims.employee_id ? { employee_id: claims.employee_id } : {}),
-  });
+  }, { expiresInSeconds: claims.role === 'EMPLOYEE' ? Math.min(ttlSeconds, EMPLOYEE_SESSION_SECONDS) : ttlSeconds });
   let set = issuedUserJtis.get(numericId);
   if (!set) {
     set = new Set();

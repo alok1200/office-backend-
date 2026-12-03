@@ -1,13 +1,14 @@
 import { pool, query, transaction } from '../db/index.js';
 import { detectOfficeSubnet, isPrivateOfficeNetwork, matchesPublicOfficeNetwork, matchOfficeIP, officeConnection, publicIPv6Prefix, validateOffice, validateOfficeCoordinates, validateOfficePublicIP, validateOfficePublicIPv6CIDR } from '../services/officeNetworks.js';
 import { ATTENDANCE_RADIUS_M, attendanceAccuracyLimit } from '../services/punchGeofence.js';
+import { integerInput } from '../utils/inputTypes.js';
 const fail = (message, status = 400) => {
   throw Object.assign(new Error(message), {
     status
   });
 };
 const officeId = value => {
-  const id = Number(value);
+  const id = integerInput(value);
   if (!Number.isSafeInteger(id) || id <= 0) fail('Invalid office ID.');
   return id;
 };

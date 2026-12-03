@@ -1,5 +1,6 @@
 import { pool, query } from '../db/index.js';
 import { calculateRequest, getAllowanceBalances, requestCategories, validateSubmission } from '../services/superAdminRequestPolicy.js';
+import { integerInput } from '../utils/inputTypes.js';
 async function sqlContext(run, userId) {
   return {
     holidays: (await run('SELECT holiday_date FROM holidays')).rows,
@@ -14,7 +15,7 @@ function respondError(res, error) {
 }
 export async function requestOptions(req, res) {
   try {
-    const year = req.query.year !== undefined ? Number(req.query.year) : Number(new Intl.DateTimeFormat('en', {
+    const year = req.query.year !== undefined ? integerInput(req.query.year) : Number(new Intl.DateTimeFormat('en', {
       year: 'numeric',
       timeZone: 'Asia/Kolkata'
     }).format(new Date()));

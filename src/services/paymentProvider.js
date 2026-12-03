@@ -32,11 +32,12 @@ export function maskAccountNumber(accountNumber) {
 
 export function validateBankDetails(body = {}) {
   const fail = (msg) => { throw Object.assign(new Error(msg), { status: 400 }); };
-  const account_holder_name = String(body.account_holder_name || '').trim();
-  const bank_name = String(body.bank_name || '').trim();
-  const account_number = String(body.account_number || '').replace(/\s+/g, '');
-  const ifsc_code = String(body.ifsc_code || '').trim().toUpperCase();
-  const account_type = String(body.account_type || 'SAVINGS').trim().toUpperCase();
+  const text = value => typeof value === 'string' ? value.trim() : '';
+  const account_holder_name = text(body.account_holder_name);
+  const bank_name = text(body.bank_name);
+  const account_number = text(body.account_number).replace(/\s+/g, '');
+  const ifsc_code = text(body.ifsc_code).toUpperCase();
+  const account_type = text(body.account_type ?? 'SAVINGS').toUpperCase();
 
   if (!account_holder_name || account_holder_name.length > 150) fail('Account holder name is required (max 150 characters).');
   if (!bank_name || bank_name.length > 150) fail('Bank name is required (max 150 characters).');

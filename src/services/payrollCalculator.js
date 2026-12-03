@@ -9,13 +9,11 @@ export const WORKING_DAYS = 30;
  * Avoids binary floating-point rounding drift.
  */
 export function rupeesToPaise(input) {
-  if (typeof input === 'number') {
-    if (!Number.isFinite(input) || input <= 0) throw Object.assign(new Error('Salary must be a positive amount.'), { status: 400 });
-    return Math.round(input * 100);
+  const str = typeof input === 'string' || typeof input === 'number' ? String(input).trim() : '';
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d{1,2})?$/.test(str)) {
+    throw Object.assign(new Error('Enter a valid salary amount with up to 2 decimal places.'), { status: 400 });
   }
-  const str = String(input ?? '').trim().replaceAll(',', '');
-  if (!/^\d+(?:\.\d{1,2})?$/.test(str)) throw Object.assign(new Error('Enter a valid salary amount with up to 2 decimal places.'), { status: 400 });
-  const [whole, frac = ''] = str.split('.');
+  const [whole, frac = ''] = str.replaceAll(',', '').split('.');
   const paise = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
   if (!Number.isSafeInteger(paise) || paise <= 0) throw Object.assign(new Error('Salary must be a positive amount.'), { status: 400 });
   return paise;

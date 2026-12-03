@@ -2,7 +2,7 @@ import express from 'express';
 import { authenticateUser } from '../middleware/auth.js';
 import { query } from '../db/index.js';
 import { peerAddress } from '../services/officeNetworks.js';
-import { verifyPassword, checkRateLimit, recordFailedAttempt, resetRateLimit, createSession, revokeSession, dummyPasswordVerify } from '../utils/security.js';
+import { verifyPassword, checkRateLimit, recordFailedAttempt, resetRateLimit, createSession, getSession, revokeSession, dummyPasswordVerify } from '../utils/security.js';
 const router = express.Router();
 
 /**
@@ -11,12 +11,12 @@ const router = express.Router();
  */
 router.post('/login', async (req, res) => {
   try {
-    const rawIdentifier = req.body.identifier || req.body.email || req.body.employee_id || '';
-    const rawPassword = req.body.password || '';
+    const rawIdentifier = req.body?.identifier || req.body?.email || req.body?.employee_id;
+    const rawPassword = req.body?.password;
 
     // 1. Validate required fields & trim identifier (never trim password)
-    const identifier = String(rawIdentifier).trim();
-    const password = String(rawPassword);
+    const identifier = typeof rawIdentifier === 'string' || Number.isSafeInteger(rawIdentifier) ? String(rawIdentifier).trim() : '';
+    const password = typeof rawPassword === 'string' ? rawPassword : '';
     if (!identifier) {
       return res.status(400).json({
         success: false,
@@ -85,6 +85,7 @@ router.post('/login', async (req, res) => {
       role: user.role,
       employee_id: user.employee_id,
     });
+    const expiresAt = getSession(sessionToken)?.expiresAt ?? 0;
 
     // Return safe user representation (no passwords or salts)
     const safeUser = {
@@ -105,6 +106,7 @@ router.post('/login', async (req, res) => {
       success: true,
       message: 'Sign in successful.',
       token: sessionToken,
+      session_expires_in_ms: Math.max(0, expiresAt - Date.now()),
       user: safeUser
     });
   } catch (err) {
@@ -141,6 +143,7 @@ router.get('/me', authenticateUser, (req, res) => {
   } = req.user;
   return res.json({
     success: true,
+    session_expires_in_ms: Math.max(0, req.auth.expiresAt - Date.now()),
     user: safeUser
   });
 });

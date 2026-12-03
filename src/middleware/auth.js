@@ -1,5 +1,5 @@
 import { query } from '../db/index.js';
-import { getSession } from '../utils/security.js';
+import { getSession, sessionExpiryForRole } from '../utils/security.js';
 
 /**
  * Authentication Middleware: Verifies signed JWT Bearer token and loads active user
@@ -31,7 +31,14 @@ export async function authenticateUser(req, res, next) {
         error: 'Unauthorized: User not found or inactive.'
       });
     }
-    req.auth = session;
+    const expiresAt = sessionExpiryForRole(session, user.role);
+    if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) {
+      return res.status(401).json({
+        success: false,
+        error: 'Your session has expired. Please sign in again.'
+      });
+    }
+    req.auth = { ...session, expiresAt };
     req.user = user;
     next();
   } catch (err) {

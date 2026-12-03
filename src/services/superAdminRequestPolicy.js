@@ -11,7 +11,7 @@ export const dateKey = value => value instanceof Date ? value.toISOString().slic
 const invalid = message => { const error = new Error(message); error.status = 400; throw error; };
 export function calculateRequest(payload, holidays = []) {
   const { category, start_date, end_date, half_day = false } = payload;
-  if (!requestCategories[category]) invalid('Choose a valid request type.');
+  if (typeof category !== 'string' || !Object.hasOwn(requestCategories, category)) invalid('Choose a valid request type.');
   for (const value of [start_date, end_date]) {
     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) invalid('Choose valid From and To dates.');
   }

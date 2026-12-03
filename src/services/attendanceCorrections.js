@@ -1,17 +1,19 @@
 import { indiaDate } from './superAdminAttendanceReport.js';
+import { integerInput } from '../utils/inputTypes.js';
 export const CORRECTION_WORKFLOW = 'HR_ATTENDANCE_CORRECTION';
 export const ALLOWED_TICKET_STATUSES = ['PRESENT', 'ABSENT', 'HALF_DAY', 'LEAVE'];
 const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
 export function validateCorrectionTicket(body, now = new Date()) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail('Provide correction ticket details.');
   const rawEmployee = body.employee_id;
-  const employeeId = Number(rawEmployee);
+  const employeeId = integerInput(rawEmployee);
   const employeeCode = typeof rawEmployee === 'string' && rawEmployee.trim() && !Number.isSafeInteger(employeeId) ? rawEmployee.trim() : null;
   if ((!Number.isSafeInteger(employeeId) || employeeId <= 0) && !employeeCode) fail('Select an employee.');
   const day = body.work_date;
   if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(`${day}T00:00:00Z`)) || new Date(`${day}T00:00:00Z`).toISOString().slice(0,10) !== day || day > indiaDate(now)) fail('Choose a valid attendance date that is not in the future.');
   if (body.requested_status !== undefined && body.requested_status !== null && body.requested_status !== '') {
-    const requestedStatus = String(body.requested_status).toUpperCase().replaceAll(' ', '_');
+    if (typeof body.requested_status !== 'string') fail('Choose a valid status: Present, Absent, Half Day, or Leave.');
+    const requestedStatus = body.requested_status.toUpperCase().replaceAll(' ', '_');
     if (!ALLOWED_TICKET_STATUSES.includes(requestedStatus)) fail('Choose a valid status: Present, Absent, Half Day, or Leave.');
     if (typeof body.reason !== 'string' || body.reason.trim().length < 3 || body.reason.trim().length > 1000) fail('Provide a reason of 3–1000 characters.');
     return { employee_id: employeeCode ? null : employeeId, employee_code: employeeCode, work_date: day, correction_type: 'STATUS_UPDATE', requested_status: requestedStatus, reason: body.reason.trim(), proposed_correction: null };
