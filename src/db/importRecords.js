@@ -7,14 +7,25 @@ export const tables = [
 const identifier = value => `"${value.replaceAll('"','""')}"`;
 export async function importRecords(client, data) {
   const columns = (await client.query('SELECT table_name,column_name,data_type FROM information_schema.columns WHERE table_schema=current_schema()')).rows;
+  const hrIds = new Set((data.employees || []).filter(employee => employee.role === 'HR_ADMIN').map(employee => String(employee.id)));
+  const skippedAttendance = new Set((data.attendances || []).filter(row => hrIds.has(String(row.employee_id))).map(row => String(row.id)));
   const counts = {};
   for (const table of tables) {
     const definition = new Map(columns.filter(c => c.table_name === table).map(c => [c.column_name,c.data_type]));
     let count=0;
     for (const source of data[table] || []) {
+      if (table === 'attendances' && hrIds.has(String(source.employee_id))) continue;
+      if (table === 'attendance_breaks' && skippedAttendance.has(String(source.attendance_id))) continue;
       const row = { ...source };
       // Offices reference their updater; employee office assignments are restored second.
-      if (table === 'employees') { delete row.office_id; delete row.created_by; }
+      if (table === 'employees') {
+        delete row.office_id;
+        delete row.created_by;
+        if (row.role === 'HR_ADMIN') {
+          row.can_record_attendance = false;
+          row.attendance_enabled = false;
+        }
+      }
       const keys = Object.keys(row).filter(key => definition.has(key) && row[key] !== undefined);
       if (!keys.length) continue;
       const values = keys.map(key => definition.get(key) === 'jsonb' && row[key] !== null ? JSON.stringify(row[key]) : row[key]);

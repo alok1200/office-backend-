@@ -27,10 +27,9 @@ export async function requestOptions(req, res) {
       success: true,
       data: {
         year,
-        categories: Object.entries(requestCategories).map(([id, c]) => ({
-          id,
-          label: c.label
-        })),
+        categories: Object.entries(requestCategories)
+          .filter(([id]) => req.user.role !== 'HR_ADMIN' || id !== 'REGULARIZATION')
+          .map(([id, c]) => ({ id, label: c.label })),
         balances: getAllowanceBalances(context.requests, year),
         policy: 'Annual default policy: CL 12, SL 10, EL 15, WFH 24. Pending requests reserve balance.'
       }
