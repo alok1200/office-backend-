@@ -51,6 +51,9 @@ export async function submitMyRequest(req, res) {
       return res.status(403).json({ success: false, error: 'Personal requests must be for your own account. HR should use attendance correction tickets for another employee.' });
     }
     req.body = employeeRequestPayload(req.body);
+    if (req.user.role === 'HR_ADMIN' && req.body.category === 'REGULARIZATION') {
+      return res.status(403).json({ success: false, error: 'Attendance is disabled for HR Admin accounts.' });
+    }
     return createPersonalRequest(req, res);
   } catch (error) {
     return res.status(error.status || 500).json({ success: false, error: error.status ? error.message : 'Could not submit your request. Please retry.' });

@@ -49,13 +49,16 @@ export async function getTodayAttendance(req, res) {
   try {
     const employeeId = req.user.id;
     const today = getTodayDateString();
+    const isHR = req.user.role === 'HR_ADMIN';
     let record = null;
     let breaks = [];
-    const attRes = await query('SELECT * FROM attendances WHERE employee_id = $1 AND work_date = $2', [employeeId, today]);
-    if (attRes.rows.length > 0) {
-      record = attRes.rows[0];
-      const breaksRes = await query('SELECT * FROM attendance_breaks WHERE attendance_id = $1 ORDER BY break_start ASC', [record.id]);
-      breaks = breaksRes.rows;
+    if (!isHR) {
+      const attRes = await query('SELECT * FROM attendances WHERE employee_id = $1 AND work_date = $2', [employeeId, today]);
+      if (attRes.rows.length > 0) {
+        record = attRes.rows[0];
+        const breaksRes = await query('SELECT * FROM attendance_breaks WHERE attendance_id = $1 ORDER BY break_start ASC', [record.id]);
+        breaks = breaksRes.rows;
+      }
     }
     if (!record) {
       return res.json({
@@ -69,7 +72,7 @@ export async function getTodayAttendance(req, res) {
           total_break_minutes: 0,
           status: 'NOT_CHECKED_IN',
           breaks: [],
-          can_record_attendance: req.user.can_record_attendance
+          can_record_attendance: !isHR && req.user.can_record_attendance
         }
       });
     }
@@ -109,6 +112,13 @@ export async function recordPunch(req, res) {
       const account = (await query('SELECT is_active, office_id FROM employees WHERE id=$1 FOR UPDATE', [employee.id])).rows[0];
       if (!account?.is_active) return response.status(403).json({ success: false, error: 'Your account is inactive.' });
 
+      if (employee.role === 'HR_ADMIN') {
+        return response.status(403).json({
+          success: false,
+          error: 'HR_ADMIN_NO_ATTENDANCE',
+          message: 'Attendance recording is disabled for HR Admin accounts.'
+        });
+      }
       // Check if attendance recording is enabled for account
       if (!employee.can_record_attendance || employee.role === 'SUPER_ADMIN') {
         return response.status(403).json({
@@ -259,12 +269,13 @@ export async function recordPunch(req, res) {
  */
 export async function getMyCalendar(req, res) {
   try {
+    if (req.user.role === 'HR_ADMIN') return res.status(403).json({ success: false, error: 'Attendance is disabled for HR Admin accounts.' });
     let employeeId = req.user.id;
     if(req.query.employee_id!==undefined){
       if(req.user.role!=='SUPER_ADMIN')return res.status(403).json({success:false,error:'Only Super Admin can select another employee calendar.'});
       employeeId=Number(req.query.employee_id);
       if(!Number.isSafeInteger(employeeId)||employeeId<=0)return res.status(400).json({success:false,error:'Invalid employee ID.'});
-      const target=(await query("SELECT id FROM employees WHERE id=$1 AND is_active=true AND role<>'SUPER_ADMIN'",[employeeId])).rows[0];
+      const target=(await query("SELECT id FROM employees WHERE id=$1 AND is_active=true AND role='EMPLOYEE'",[employeeId])).rows[0];
       if(!target)return res.status(404).json({success:false,error:'Employee calendar not found.'});
     }
     const today = indiaDate();
@@ -343,9 +354,13 @@ export async function getCompanyAttendance(req, res) {
 /** GET /api/attendance/summary — active company members, using the same attendance policy as reports. */
 export async function getCompanySummary(req, res) {
   try {
-    const date=indiaDate(), rows=await companyAttendance(date);
+    const date=indiaDate();
+    const [rows, headcount] = await Promise.all([
+      companyAttendance(date),
+      query("SELECT COUNT(*)::int AS total FROM employees WHERE is_active=true AND role<>'SUPER_ADMIN' AND (joining_date IS NULL OR joining_date <= $1)", [date]),
+    ]);
     return res.json({success:true,data:{
-      totalEmployees:rows.length,
+      totalEmployees:headcount.rows[0].total,
       presentToday:rows.filter(row=>['PRESENT','HALF_DAY'].includes(row.status)).length,
       onLeaveOrWfh:rows.filter(row=>['LEAVE','WFH'].includes(row.status)).length,
       absent:rows.filter(row=>['ABSENT','NOT_CHECKED_IN'].includes(row.status)).length,

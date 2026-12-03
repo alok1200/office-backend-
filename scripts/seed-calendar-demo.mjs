@@ -13,7 +13,7 @@ try {
       if(date<today&&weekday>0&&weekday<6&&!holidays.has(date))dates.push(date);
     }
     const codes=['KNV-1001','KNV-1002','KNV-1003','KNV-1004','KNV-1005','KNV-9001'];
-    const employees=(await client.query('SELECT id FROM employees WHERE is_active=true AND employee_id=ANY($1::text[]) ORDER BY id FOR UPDATE',[codes])).rows;
+    const employees=(await client.query("SELECT id FROM employees WHERE is_active=true AND role<>'HR_ADMIN' AND employee_id=ANY($1::text[]) ORDER BY id FOR UPDATE",[codes])).rows;
     let count=0;
     for(const employee of employees)for(const date of dates){
       const overlap=await client.query("SELECT id FROM requests WHERE employee_id=$1 AND status IN ('PENDING','APPROVED') AND start_date<=$2 AND end_date>=$2",[employee.id,date]);

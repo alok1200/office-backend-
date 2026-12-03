@@ -29,7 +29,7 @@ export async function createAttendanceCorrection(req,res) {
     const target=(data.employee_code
       ? await client.query('SELECT id,role,is_active,joining_date FROM employees WHERE LOWER(employee_id)=LOWER($1) FOR UPDATE',[data.employee_code])
       : await client.query('SELECT id,role,is_active,joining_date FROM employees WHERE id=$1 FOR UPDATE',[data.employee_id])).rows[0];
-    if(!target || !target.is_active || !['EMPLOYEE','HR_ADMIN'].includes(target.role))fail('Choose an active employee or HR account.',400);
+    if(!target || !target.is_active || target.role !== 'EMPLOYEE')fail('Choose an active employee who records attendance.',400);
     if(target.joining_date && data.work_date<String(target.joining_date).slice(0,10))fail('Attendance date is before the employee joining date.',400);
     const duplicate=(await client.query("SELECT id FROM requests WHERE employee_id=$1 AND request_type='REGULARIZATION' AND status='PENDING' AND start_date <= $2 AND end_date >= $2",[target.id,data.work_date])).rows[0];
     if(duplicate)fail('A correction for this employee and date is already awaiting review.');

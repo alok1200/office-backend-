@@ -144,7 +144,8 @@ export function buildPayrollPreview({
     let futureCount = 0;
     let openWorkdayDates = [];
 
-    for (let day = 1; day <= daysInMonth; day++) {
+    const trackedDays = emp.role === 'HR_ADMIN' ? 0 : daysInMonth;
+    for (let day = 1; day <= trackedDays; day++) {
       const workDate = `${period.prefix}-${String(day).padStart(2, '0')}`;
       if (joinDate && workDate < joinDate) continue;
 

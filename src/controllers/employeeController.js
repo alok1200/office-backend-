@@ -75,7 +75,7 @@ export async function getEmployeeAttendanceHistory(req, res) {
     if (!Number.isSafeInteger(targetEmpId) || targetEmpId <= 0) return res.status(400).json({success:false,error:'Invalid employee ID.'});
     const today=indiaDate();
     const {first:startPattern,last:endPattern}=reportPeriod({year:req.query.year ?? today.slice(0,4),month:req.query.month ?? today.slice(5,7)});
-    const target=(await query('SELECT id FROM employees WHERE id=$1',[targetEmpId])).rows[0];
+    const target=(await query("SELECT id FROM employees WHERE id=$1 AND role<>'HR_ADMIN'",[targetEmpId])).rows[0];
     if (!target) return res.status(404).json({success:false,error:'Employee not found.'});
     let attendances = [];
     const result = await query(`SELECT a.*, COALESCE(json_agg(b.*) FILTER (WHERE b.id IS NOT NULL), '[]') as breaks
@@ -276,10 +276,10 @@ async function createAccount(req, res, accountRole) {
     const employee = (await client.query(
       `INSERT INTO employees (employee_id, email, first_name, last_name, role, department_id, department_name, designation, phone, joining_date,
          password_hash, password_salt, can_record_attendance, attendance_enabled, is_active, date_of_birth, address, emergency_contact_name, emergency_contact_phone, created_by, office_id, custom_fields)
-       VALUES ($1,$2,$3,$4,$19,$5,$6,$7,$8,$9,$10,$11,true,true,true,$12,$13,$14,$15,$16,$17,$18)
+       VALUES ($1,$2,$3,$4,$19,$5,$6,$7,$8,$9,$10,$11,$20,$20,true,$12,$13,$14,$15,$16,$17,$18)
        RETURNING ${PUBLIC_COLUMNS}`,
       [employee_id, email, first_name, last_name, dept?.id || null, dept?.name || department_name, designation, phone, joining_date,
-        hash, salt, date_of_birth, address, emergency_contact_name, emergency_contact_phone, req.user.id, office?.id || null, JSON.stringify(custom_fields), accountRole]
+        hash, salt, date_of_birth, address, emergency_contact_name, emergency_contact_phone, req.user.id, office?.id || null, JSON.stringify(custom_fields), accountRole, accountRole !== 'HR_ADMIN']
     )).rows[0];
     const savedAssets = [];
     for (const asset of assets) savedAssets.push(await insertAsset(client, employee.id, asset, req.user.id));

@@ -8,7 +8,7 @@ export function reportPeriod(input) {
   return { year, month, first: `${prefix}-01`, last: `${prefix}-${new Date(Date.UTC(year, month, 0)).getUTCDate()}`, prefix };
 }
 export function buildMonthlyReport({ employees, attendances, breaks = [], holidays, requests = [] }, period, employeeId, now = new Date()) {
-  const eligible = employees.filter(e => e.is_active && e.role !== 'SUPER_ADMIN');
+  const eligible = employees.filter(e => e.is_active && !['SUPER_ADMIN', 'HR_ADMIN'].includes(e.role));
   if (employeeId && !eligible.some(e => e.id === employeeId)) throw Object.assign(new Error('Employee not found.'), { status: 404 });
   const selected = employeeId ? eligible.filter(e => e.id === employeeId) : eligible;
   const attMap = new Map(attendances.map(a => [`${a.employee_id}:${dateKey(a.work_date)}`, a]));

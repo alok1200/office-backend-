@@ -59,7 +59,8 @@ const employeesData = [{
   avatar_url: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80',
   password_hash: defaultCreds.hash,
   password_salt: defaultCreds.salt,
-  can_record_attendance: true,
+  can_record_attendance: false,
+  attendance_enabled: false,
   is_active: true
 }, {
   id: 3,
@@ -237,18 +238,6 @@ const attendancesData = [{
   total_break_minutes: 0,
   status: 'WEEKLY_OFF',
   notes: 'Saturday weekly off'
-}, {
-  id: 6,
-  employee_id: 2,
-  // Sarah Jenkins (HR Admin)
-  work_date: '2026-11-12',
-  current_state: 'CHECKED_OUT',
-  check_in: '2026-11-12T09:00:00.000Z',
-  check_out: '2026-11-12T18:00:00.000Z',
-  total_work_minutes: 480,
-  total_break_minutes: 60,
-  status: 'PRESENT',
-  notes: 'HR onboarding sessions'
 }, {
   id: 7,
   employee_id: 3,

@@ -188,6 +188,7 @@ export async function editAttendance(req, res) {
     const target=(await client.query('SELECT id,role,is_active,joining_date FROM employees WHERE id=$1 FOR UPDATE',[preliminary.employee_id])).rows[0];
     if(!target||!target.is_active)throw Object.assign(new Error('Employee not found.'),{status:404});
     if(target.role==='SUPER_ADMIN')throw Object.assign(new Error('Super Admin accounts do not record attendance.'),{status:400});
+    if(target.role==='HR_ADMIN')throw Object.assign(new Error('HR Admin accounts do not record attendance.'),{status:400});
     if(target.joining_date&&preliminary.work_date<dateKey(target.joining_date))throw Object.assign(new Error('Attendance date is before the employee joining date.'),{status:400});
     const before=(await client.query('SELECT * FROM attendances WHERE employee_id=$1 AND work_date=$2 FOR UPDATE',[target.id,preliminary.work_date])).rows[0]||null;
     const breaks=before?(await client.query('SELECT * FROM attendance_breaks WHERE attendance_id=$1 ORDER BY id',[before.id])).rows:[];
@@ -215,8 +216,11 @@ export async function reviewRequest(req, res) {
       status: 404
     });
     // Same employee-first lock order as request submission and allowance checks.
-    await client.query('SELECT id FROM employees WHERE id = $1 FOR UPDATE', [identity.employee_id]);
+    const { role } = (await client.query('SELECT role FROM employees WHERE id = $1 FOR UPDATE', [identity.employee_id])).rows[0];
     const request = (await client.query('SELECT * FROM requests WHERE id = $1 FOR UPDATE', [id])).rows[0];
+    if (role === 'HR_ADMIN' && request.request_type === 'REGULARIZATION' && req.body?.status === 'APPROVED') {
+      throw Object.assign(new Error('HR Admin accounts do not record attendance.'), { status: 400 });
+    }
     const requests = (await client.query('SELECT * FROM requests WHERE employee_id = $1', [identity.employee_id])).rows;
     const holidays = (await client.query('SELECT holiday_date FROM holidays')).rows;
     const attendance = (await client.query('SELECT * FROM attendances WHERE employee_id = $1 AND work_date = $2 FOR UPDATE', [identity.employee_id, dateKey(request.start_date)])).rows[0];
@@ -238,7 +242,7 @@ export async function reviewRequest(req, res) {
         status: 409
       });
     }
-    if (plan.attendanceDates?.length) {
+    if (plan.attendanceDates?.length && role !== 'HR_ADMIN') {
       const plannedStatuses = new Map(plan.attendanceDates.map(entry => [entry.work_date, entry.status]));
       const { rows: existingAttendance } = await client.query(
         'SELECT work_date, current_state, check_in, check_out FROM attendances WHERE employee_id = $1 AND work_date = ANY($2::date[]) ORDER BY work_date FOR UPDATE',
