@@ -5,6 +5,7 @@ import {
   getMyAssets,
   getCompanyEmployees,
   getEmployeeAttendanceHistory,
+  getEmployeeLateMarks,
   getEmployeeDetails,
   createEmployee,
   addEmployeeAsset,
@@ -22,10 +23,12 @@ router.use(authenticateUser);
 // Own profile and assets (declared before '/:id' routes)
 router.get('/me', getMyProfile);
 router.get('/me/assets', requireRoles('EMPLOYEE', 'HR_ADMIN'), getMyAssets);
+router.get('/me/late-marks', requireRoles('EMPLOYEE'), getEmployeeLateMarks);
 
 // Company directory: HR Admin and Super Admin can view
 router.get('/company', requireRoles('HR_ADMIN', 'SUPER_ADMIN'), getCompanyEmployees);
 router.get('/:id/attendance-history', requireRoles('HR_ADMIN', 'SUPER_ADMIN'), getEmployeeAttendanceHistory);
+router.get('/:id/late-marks', requireRoles('HR_ADMIN', 'SUPER_ADMIN'), getEmployeeLateMarks);
 
 router.post('/company', requireRoles('HR_ADMIN', 'SUPER_ADMIN'), createEmployee);
 // Employee details and ongoing asset management are restricted to HR Admin.

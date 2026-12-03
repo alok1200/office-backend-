@@ -1,5 +1,6 @@
 import { query, pool } from '../db/index.js';
 import {reportPeriod, indiaDate} from '../services/superAdminAttendanceReport.js';
+import { integerInput } from '../utils/inputTypes.js';
 
 /**
  * GET /api/employees/me
@@ -94,6 +95,30 @@ export async function getEmployeeAttendanceHistory(req, res) {
       success: false,
       error: err.message
     });
+  }
+}
+
+export async function getEmployeeLateMarks(req, res) {
+  try {
+    const employeeId = req.params.id === undefined ? req.user.id : integerInput(req.params.id);
+    if (!Number.isSafeInteger(employeeId) || employeeId <= 0) fail('Invalid employee ID.');
+
+    if (req.params.id !== undefined) {
+      const target = await query("SELECT id FROM employees WHERE id = $1 AND role = 'EMPLOYEE'", [employeeId]);
+      if (!target.rowCount) fail('Employee not found.', 404);
+    }
+
+    // Attendance is displayed to the minute, so the full 11:15 IST minute is on time.
+    const { rows } = await query(`
+      SELECT work_date, check_in
+      FROM attendances
+      WHERE employee_id = $1
+        AND (check_in AT TIME ZONE 'Asia/Kolkata')::time >= TIME '11:16'
+      ORDER BY work_date DESC
+    `, [employeeId]);
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    return respondError(res, error);
   }
 }
 
