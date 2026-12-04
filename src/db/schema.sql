@@ -53,6 +53,14 @@ CREATE TABLE IF NOT EXISTS attendances (
   CONSTRAINT unique_emp_workdate UNIQUE (employee_id, work_date)
 );
 
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS auth_version INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS revoked_sessions (
+  token_id TEXT PRIMARY KEY,
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_revoked_sessions_expiry ON revoked_sessions (expires_at);
+
 CREATE TABLE IF NOT EXISTS attendance_breaks (
   id SERIAL PRIMARY KEY,
   attendance_id INTEGER NOT NULL REFERENCES attendances(id) ON DELETE CASCADE,

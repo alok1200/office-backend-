@@ -428,7 +428,7 @@ export async function resetEmployeePassword(req, res) {
     if (req.user.role === 'SUPER_ADMIN' && target.role !== 'HR_ADMIN') fail('Super Admin can only reset passwords for HR Admin accounts here.', 403);
 
     await client.query(
-      'UPDATE employees SET password_hash = $1, password_salt = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
+      'UPDATE employees SET password_hash = $1, password_salt = $2, auth_version = auth_version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
       [hash, salt, id]
     );
     await client.query(
@@ -481,7 +481,7 @@ export async function deleteEmployee(req, res) {
     const archivedEmail = `deleted-${id}-${archivedStamp}@deleted.local`;
     const archivedEmployeeId = `DEL-${id}-${archivedStamp.toString(36)}`;
     await client.query(
-      'UPDATE employees SET is_active = false, email = $1, employee_id = $2, password_hash = NULL, password_salt = NULL, can_record_attendance = false, attendance_enabled = false, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
+      'UPDATE employees SET is_active = false, email = $1, employee_id = $2, password_hash = NULL, password_salt = NULL, can_record_attendance = false, attendance_enabled = false, auth_version = auth_version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
       [archivedEmail, archivedEmployeeId, id]
     );
     const auditAction = target.role === 'HR_ADMIN' ? 'DELETE_HR_ADMIN' : 'DELETE_EMPLOYEE';

@@ -5,19 +5,16 @@ const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 /**
  * Recursively strip prototype-pollution keys from parsed JSON payloads and query objects.
  */
-export function stripDangerousKeys(value, depth = 0) {
-  if (!value || typeof value !== 'object' || depth > 12) return value;
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) {
-      value[i] = stripDangerousKeys(value[i], depth + 1);
-    }
-    return value;
-  }
-  for (const key of Object.keys(value)) {
-    if (DANGEROUS_KEYS.has(key)) {
-      delete value[key];
-    } else {
-      value[key] = stripDangerousKeys(value[key], depth + 1);
+export function stripDangerousKeys(value) {
+  const pending = [value];
+  const visited = new WeakSet();
+  while (pending.length) {
+    const item = pending.pop();
+    if (!item || typeof item !== 'object' || visited.has(item)) continue;
+    visited.add(item);
+    for (const key of Object.keys(item)) {
+      if (DANGEROUS_KEYS.has(key)) delete item[key];
+      else if (item[key] && typeof item[key] === 'object') pending.push(item[key]);
     }
   }
   return value;
@@ -69,7 +66,7 @@ export function securityHeadersMiddleware(isProd = process.env.NODE_ENV === 'pro
     if (isProd) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
-    if (req.path?.startsWith('/api')) {
+    if (/^\/api(?:\/|$)/i.test(req.path)) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
     }

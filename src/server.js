@@ -55,6 +55,7 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
+app.use('/api', createRateLimiter({ windowMs: 60_000, max: 600 }));
 app.use(express.json({
   limit: '256kb',
   verify: (req, res, buf) => {
@@ -64,7 +65,6 @@ app.use(express.json({
   }
 }));
 app.use(sanitizeRequestMiddleware);
-app.use('/api', createRateLimiter({ windowMs: 60_000, max: 600 }));
 
 // Health check
 app.get('/api/health', async (req, res) => {

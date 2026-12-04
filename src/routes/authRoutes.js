@@ -50,10 +50,11 @@ router.post('/login', async (req, res) => {
       user = result.rows[0];
     }
 
-    // 4. Verify user exists and check password
-    // Always run dummy PBKDF2 verify when user is not found to prevent timing-based account enumeration
-    if (!user) {
-      dummyPasswordVerify(password);
+    // Verify the password before revealing whether a known account is inactive.
+    const isPasswordValid = user?.password_hash && user.password_salt
+      ? verifyPassword(password, user.password_hash, user.password_salt)
+      : dummyPasswordVerify(password);
+    if (!isPasswordValid) {
       recordFailedAttempt(rateLimitKey);
       return res.status(401).json({
         success: false,
@@ -69,21 +70,12 @@ router.post('/login', async (req, res) => {
       });
     }
 
-    // Verify Password
-    const isPasswordValid = verifyPassword(password, user.password_hash, user.password_salt);
-    if (!isPasswordValid) {
-      recordFailedAttempt(rateLimitKey);
-      return res.status(401).json({
-        success: false,
-        error: 'Invalid login credentials. Please try again.'
-      });
-    }
-
     // 5. Success: reset rate limiter, issue signed JWT token
     resetRateLimit(rateLimitKey);
     const sessionToken = createSession(user.id, {
       role: user.role,
       employee_id: user.employee_id,
+      auth_version: user.auth_version,
     });
     const expiresAt = getSession(sessionToken)?.expiresAt ?? 0;
 
@@ -120,11 +112,23 @@ router.post('/login', async (req, res) => {
 /**
  * POST /api/auth/logout
  */
-router.post('/logout', (req, res) => {
+router.post('/logout', async (req, res) => {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.split(' ')[1];
-    revokeSession(token);
+    const token = authHeader.slice(7).trim();
+    const session = getSession(token);
+    if (session?.jti) {
+      try {
+        await query(`
+          WITH expired AS (DELETE FROM revoked_sessions WHERE expires_at <= CURRENT_TIMESTAMP)
+          INSERT INTO revoked_sessions (token_id, expires_at) VALUES ($1, $2)
+          ON CONFLICT (token_id) DO NOTHING
+        `, [session.jti, new Date(session.expiresAt)]);
+        revokeSession(token);
+      } catch {
+        return res.status(503).json({ success: false, error: 'Could not revoke the session. Please try again.' });
+      }
+    }
   }
   return res.json({
     success: true,
@@ -139,6 +143,7 @@ router.get('/me', authenticateUser, (req, res) => {
   const {
     password_hash,
     password_salt,
+    auth_version,
     ...safeUser
   } = req.user;
   return res.json({
@@ -153,6 +158,7 @@ router.get('/users', authenticateUser, (req, res) => {
   const {
     password_hash,
     password_salt,
+    auth_version,
     ...user
   } = req.user;
   res.json({

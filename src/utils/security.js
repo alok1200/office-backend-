@@ -215,6 +215,8 @@ export function verifyJwt(token) {
 
     const userId = Number(payload.sub);
     if (!Number.isInteger(userId) || userId <= 0) return null;
+    const authVersion = payload.auth_version ?? 0;
+    if (!Number.isSafeInteger(authVersion) || authVersion < 0) return null;
 
     const revokedBeforeMs = userRevokedBefore.get(userId);
     const issuedAtMs = typeof payload.iat_ms === 'number' ? payload.iat_ms : (typeof payload.iat === 'number' ? payload.iat * 1000 : 0);
@@ -224,6 +226,7 @@ export function verifyJwt(token) {
 
     return {
       userId,
+      authVersion,
       role: payload.role || null,
       employeeId: payload.employee_id || null,
       jti: payload.jti || null,
@@ -244,6 +247,7 @@ export function createSession(userId, claims = {}) {
     sub: numericId,
     ...(claims.role ? { role: claims.role } : {}),
     ...(claims.employee_id ? { employee_id: claims.employee_id } : {}),
+    ...(claims.auth_version != null ? { auth_version: claims.auth_version } : {}),
   }, { expiresInSeconds: claims.role === 'EMPLOYEE' ? Math.min(ttlSeconds, EMPLOYEE_SESSION_SECONDS) : ttlSeconds });
   let set = issuedUserJtis.get(numericId);
   if (!set) {

@@ -21,14 +21,18 @@ export async function authenticateUser(req, res, next) {
       });
     }
     let user = null;
-    const result = await query('SELECT * FROM employees WHERE id = $1 AND is_active = true', [session.userId]);
+    const result = await query(`
+      SELECT * FROM employees
+      WHERE id = $1 AND is_active = true AND auth_version = $2
+        AND NOT EXISTS (SELECT 1 FROM revoked_sessions WHERE token_id = $3)
+    `, [session.userId, session.authVersion, session.jti]);
     if (result.rows.length > 0) {
       user = result.rows[0];
     }
     if (!user) {
       return res.status(401).json({
         success: false,
-        error: 'Unauthorized: User not found or inactive.'
+        error: 'Unauthorized: This session is no longer valid. Please sign in.'
       });
     }
     const expiresAt = sessionExpiryForRole(session, user.role);
