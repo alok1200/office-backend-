@@ -1,5 +1,5 @@
 import { query } from '../db/index.js';
-import { getVapidConfig, sendWebPush, validatePushSubscriptionInput } from '../services/webPushService.js';
+import { getVapidConfig, validatePushSubscriptionInput } from '../services/webPushService.js';
 
 function assertEmployeeRole(req, res) {
   if (!req.user || req.user.role !== 'EMPLOYEE') {
@@ -165,46 +165,18 @@ export async function removeMyPushSubscription(req, res) {
   }
 }
 
-async function findMyPushSubscription(req) {
-  const endpoint = req.body?.endpoint;
-  if (typeof endpoint !== 'string' || !endpoint || endpoint.length > 2048) return null;
-  const result = await query(
-    `SELECT id, endpoint, p256dh, auth, updated_at::text AS updated_at FROM push_subscriptions
-     WHERE employee_id = $1 AND endpoint = $2 AND is_active = TRUE`,
-    [req.user.id, endpoint]
-  );
-  return result.rows[0] || null;
-}
-
 export async function getMyPushSubscriptionStatus(req, res) {
   try {
-    const subscription = await findMyPushSubscription(req);
-    return res.json({ success: true, data: { active: Boolean(subscription) } });
+    const endpoint = req.body?.endpoint;
+    if (typeof endpoint !== 'string' || !endpoint || endpoint.length > 2048) {
+      return res.json({ success: true, data: { active: false } });
+    }
+    const result = await query(
+      `SELECT 1 FROM push_subscriptions WHERE employee_id = $1 AND endpoint = $2 AND is_active = TRUE`,
+      [req.user.id, endpoint]
+    );
+    return res.json({ success: true, data: { active: result.rowCount > 0 } });
   } catch {
     return res.status(500).json({ success: false, error: 'Could not check this device’s push registration.' });
-  }
-}
-
-export async function sendMyTestPush(req, res) {
-  try {
-    const subscription = await findMyPushSubscription(req);
-    if (!subscription) return res.status(404).json({ success: false, error: 'Enable push alerts on this device first.' });
-    const result = await sendWebPush(subscription, {
-      title: 'KNOOVIQ Attendance',
-      body: 'Your device received a KNOOVIQ push alert.',
-      url: '/?tab=notifications',
-      tag: 'knooviq-test-push',
-    }, { maxRetries: 0 });
-    if (result.expired) {
-      await query(
-        'UPDATE push_subscriptions SET is_active = FALSE, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND employee_id = $2 AND updated_at = $3',
-        [subscription.id, req.user.id, subscription.updated_at]
-      );
-      return res.status(410).json({ success: false, error: 'This device registration expired. Enable push alerts again.' });
-    }
-    if (!result.ok) return res.status(502).json({ success: false, error: 'The push service could not accept the test alert. Try again shortly.' });
-    return res.json({ success: true, message: 'Test sent. Check this device’s notification tray.' });
-  } catch {
-    return res.status(500).json({ success: false, error: 'Could not send the test alert.' });
   }
 }
