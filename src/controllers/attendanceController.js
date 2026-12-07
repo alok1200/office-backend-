@@ -102,6 +102,59 @@ export async function getTodayAttendance(req, res) {
  * POST /api/attendance/punch
  * State machine attendance punch: CHECK_IN, START_BREAK, END_BREAK, CHECK_OUT
  */
+const formatIstClock = (iso) =>
+  new Date(iso).toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+
+async function createPunchNotifications(query, { employee, action, today, nowIso, office, totalWorkMinutes, finalStatus }) {
+  if (action !== 'CHECK_IN' && action !== 'CHECK_OUT') return;
+  const fullName = `${employee.first_name || ''} ${employee.last_name || ''}`.trim() || employee.employee_id || 'Employee';
+  const empCode = employee.employee_id ? ` (${employee.employee_id})` : '';
+  const timeText = formatIstClock(nowIso);
+  const officeText = office?.name ? ` at ${office.name}` : '';
+
+  let adminTitle;
+  let adminMessage;
+  let selfTitle;
+  let selfMessage;
+
+  if (action === 'CHECK_IN') {
+    adminTitle = `Employee Checked In: ${fullName}`;
+    adminMessage = `${fullName}${empCode} checked in at ${timeText} on ${today}${officeText}.`;
+    selfTitle = 'Check-In Recorded';
+    selfMessage = `You checked in at ${timeText} on ${today}${officeText}.`;
+  } else {
+    const hours = Math.floor((totalWorkMinutes || 0) / 60);
+    const mins = (totalWorkMinutes || 0) % 60;
+    const durationText = `${hours}h ${mins}m`;
+    const statusLabel = finalStatus === 'HALF_DAY' ? 'Half Day' : 'Present';
+    adminTitle = `Employee Checked Out: ${fullName}`;
+    adminMessage = `${fullName}${empCode} checked out at ${timeText} on ${today}. Total work: ${durationText} (${statusLabel}).`;
+    selfTitle = 'Check-Out Recorded';
+    selfMessage = `You checked out at ${timeText} on ${today}. Total work: ${durationText} (${statusLabel}).`;
+  }
+
+  // Notify all active Super Admins and HR Admins
+  await query(
+    `INSERT INTO notifications (recipient_id, title, message, category)
+     SELECT id, $1, $2, 'ATTENDANCE'
+     FROM employees
+     WHERE role IN ('SUPER_ADMIN', 'HR_ADMIN') AND is_active = true AND id <> $3`,
+    [adminTitle, adminMessage, employee.id]
+  );
+
+  // Also send confirmation notification to the employee
+  await query(
+    `INSERT INTO notifications (recipient_id, title, message, category)
+     VALUES ($1, $2, $3, 'ATTENDANCE')`,
+    [employee.id, selfTitle, selfMessage]
+  );
+}
+
 export async function recordPunch(req, res) {
   try {
     const result = await transaction(async client => {
@@ -176,6 +229,7 @@ export async function recordPunch(req, res) {
                DO UPDATE SET current_state = 'CHECKED_IN', check_in = $3, status = 'PRESENT', updated_at = $3
                RETURNING *`, [employee.id, today, nowIso]);
             record = insertRes.rows[0];
+            await createPunchNotifications(query, { employee, action: 'CHECK_IN', today, nowIso, office });
             break;
           }
         case 'START_BREAK':
@@ -233,6 +287,7 @@ export async function recordPunch(req, res) {
                WHERE id = $5
                RETURNING *`, [nowIso, totalWorkMinutes, totalBreakMinutes, finalStatus, record.id]);
             record = updRes.rows[0];
+            await createPunchNotifications(query, { employee, action: 'CHECK_OUT', today, nowIso, office, totalWorkMinutes, finalStatus });
             break;
           }
       }
