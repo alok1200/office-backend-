@@ -166,6 +166,9 @@ import { fileURLToPath } from 'node:url';
 const frontendDist = fileURLToPath(new URL('../../frontend/dist/',import.meta.url));
 app.use(express.static(frontendDist, {
   setHeaders(res, filePath) {
+    if (path.dirname(filePath) === path.join(frontendDist, 'assets') && /-[\w-]{8}\.[\w.]+$/.test(path.basename(filePath))) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    }
     if (filePath.endsWith('.html') || filePath.endsWith('sw.js')) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     }
