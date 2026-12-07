@@ -1,6 +1,6 @@
 import { distanceMeters } from '../utils/geo.js';
 import { matchesOfficeWifi } from './officeNetworks.js';
-export const ATTENDANCE_RADIUS_M = 100;
+export const ATTENDANCE_RADIUS_M = 25;
 export const MAX_ATTENDANCE_ACCURACY_M = 100;
 export const attendanceAccuracyLimit = value => Math.min(Number(value ?? 75), MAX_ATTENDANCE_ACCURACY_M);
 const fail = (code, message, details = {}, status = 400) => { throw Object.assign(new Error(message), { status, code, details }); };
