@@ -62,15 +62,16 @@ export function getIstParts(date = new Date()) {
 }
 
 /**
- * Returns the reminder type due at the given IST timestamp (within a 15-minute window after 11:00, 14:00, 20:00),
- * or null on Sundays or outside scheduled reminder windows.
+ * Returns the reminder type due at the given IST timestamp (11:00–11:59, 14:00–14:59, 20:00–20:59),
+ * or null on Sundays or outside scheduled reminder hours.
+ * Duplicate delivery is prevented atomically by UNIQUE(employee_id, work_date, reminder_type).
  */
 export function getDueReminderType(date = new Date()) {
-  const { hour, minute, dayOfWeek } = getIstParts(date);
+  const { hour, dayOfWeek } = getIstParts(date);
   if (dayOfWeek === 0) return null; // Sunday weekly off
-  if (hour === 11 && minute >= 0 && minute < 15) return 'CHECK_IN_REMINDER';
-  if (hour === 14 && minute >= 0 && minute < 15) return 'BREAK_REMINDER';
-  if (hour === 20 && minute >= 0 && minute < 15) return 'CHECK_OUT_REMINDER';
+  if (hour === 11) return 'CHECK_IN_REMINDER';
+  if (hour === 14) return 'BREAK_REMINDER';
+  if (hour === 20) return 'CHECK_OUT_REMINDER';
   return null;
 }
 
@@ -305,7 +306,7 @@ export async function runEmployeeReminderBatch(reminderType, { now = new Date(),
 let schedulerTimer = null;
 
 /**
- * Starts the backend Asia/Kolkata reminder scheduler (checks every 60 seconds).
+ * Starts the backend Asia/Kolkata reminder scheduler (runs immediately on boot, then every 30 seconds).
  */
 export function startEmployeeReminderScheduler() {
   if (schedulerTimer) return schedulerTimer;
@@ -322,7 +323,8 @@ export function startEmployeeReminderScheduler() {
     }
   };
 
-  schedulerTimer = setInterval(tick, 60_000);
+  void tick();
+  schedulerTimer = setInterval(tick, 30_000);
   schedulerTimer.unref?.();
   return schedulerTimer;
 }
