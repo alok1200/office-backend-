@@ -118,12 +118,18 @@ router.post('/logout', async (req, res) => {
     const token = authHeader.slice(7).trim();
     const session = getSession(token);
     if (session?.jti) {
+      const endpoint = req.body?.push_endpoint;
+      const pushEndpoint = typeof endpoint === 'string' && endpoint.length <= 2048 ? endpoint : null;
       try {
         await query(`
-          WITH expired AS (DELETE FROM revoked_sessions WHERE expires_at <= CURRENT_TIMESTAMP)
+          WITH expired AS (DELETE FROM revoked_sessions WHERE expires_at <= CURRENT_TIMESTAMP),
+          detached_device AS (
+            UPDATE push_subscriptions SET is_active = FALSE, updated_at = CURRENT_TIMESTAMP
+            WHERE employee_id = $3 AND endpoint = $4 AND is_active = TRUE
+          )
           INSERT INTO revoked_sessions (token_id, expires_at) VALUES ($1, $2)
           ON CONFLICT (token_id) DO NOTHING
-        `, [session.jti, new Date(session.expiresAt)]);
+        `, [session.jti, new Date(session.expiresAt), session.userId, pushEndpoint]);
         revokeSession(token);
       } catch {
         return res.status(503).json({ success: false, error: 'Could not revoke the session. Please try again.' });

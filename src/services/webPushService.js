@@ -1,6 +1,18 @@
 import crypto from 'node:crypto';
 import { query } from '../db/index.js';
 
+const PUSH_GATEWAYS = /^(?:fcm\.googleapis\.com|android\.googleapis\.com|(?:[a-z0-9-]+\.)*push\.services\.mozilla\.com|(?:[a-z0-9-]+\.)+push\.apple\.com|(?:[a-z0-9-]+\.)+(?:notify|wns)\.windows\.com)$/;
+
+function isSupportedPushEndpoint(endpoint) {
+  if (typeof endpoint !== 'string' || endpoint.length > 2048) return false;
+  try {
+    const url = new URL(endpoint);
+    return url.protocol === 'https:' && !url.port && !url.username && !url.password && !url.hash && PUSH_GATEWAYS.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function toBase64Url(buf) {
   return Buffer.from(buf)
     .toString('base64')
@@ -146,19 +158,12 @@ export function validatePushSubscriptionInput(sub) {
   const endpoint = typeof sub.endpoint === 'string' ? sub.endpoint.trim() : '';
   const p256dh = typeof sub.keys?.p256dh === 'string' ? sub.keys.p256dh.trim() : '';
   const auth = typeof sub.keys?.auth === 'string' ? sub.keys.auth.trim() : '';
-  if (!endpoint || endpoint.length > 2048) return { valid: false, error: 'Invalid push endpoint.' };
-  try {
-    const parsed = new URL(endpoint);
-    if (parsed.protocol !== 'https:') return { valid: false, error: 'Push endpoint must use HTTPS.' };
-    if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.)/i.test(parsed.hostname)) {
-      return { valid: false, error: 'Push endpoint cannot target internal addresses.' };
-    }
-  } catch {
-    return { valid: false, error: 'Malformed push endpoint URL.' };
+  if (!isSupportedPushEndpoint(endpoint)) return { valid: false, error: 'Unsupported browser push service.' };
+  if (!/^[A-Za-z0-9_-]{87}$/.test(p256dh) || !/^[A-Za-z0-9_-]{22}$/.test(auth)) {
+    return { valid: false, error: 'Invalid push encryption keys.' };
   }
   try {
-    if (fromBase64Url(p256dh).length !== 65) return { valid: false, error: 'Invalid p256dh key.' };
-    if (fromBase64Url(auth).length < 16) return { valid: false, error: 'Invalid auth key.' };
+    crypto.ECDH.convertKey(fromBase64Url(p256dh), 'prime256v1');
   } catch {
     return { valid: false, error: 'Invalid push encryption keys.' };
   }
@@ -169,6 +174,9 @@ export function validatePushSubscriptionInput(sub) {
  * Send a Web Push message with safe retries on transient errors.
  */
 export async function sendWebPush(subscription, payload, { maxRetries = 2, fetchImpl = fetch } = {}) {
+  if (!validatePushSubscriptionInput({ endpoint: subscription.endpoint, keys: subscription }).valid) {
+    return { ok: false, expired: true, attempts: 0, error: 'Invalid or unsupported push subscription.' };
+  }
   const vapid = await getVapidConfig();
   const body = encryptWebPushPayload(payload, subscription.p256dh, subscription.auth);
   const vapidHeaders = buildVapidHeaders(subscription.endpoint, vapid);
@@ -181,6 +189,7 @@ export async function sendWebPush(subscription, payload, { maxRetries = 2, fetch
     try {
       const res = await fetchImpl(subscription.endpoint, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           ...vapidHeaders,
           TTL: '3600',
@@ -192,6 +201,7 @@ export async function sendWebPush(subscription, payload, { maxRetries = 2, fetch
         body,
         signal: AbortSignal.timeout(10_000),
       });
+      if (res.body) void res.body.cancel().catch(() => {});
 
       if (res.status >= 200 && res.status < 300) {
         return { ok: true, status: res.status, attempts };

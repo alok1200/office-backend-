@@ -33,7 +33,21 @@ export const REMINDER_DEFINITIONS = Object.freeze({
   },
 });
 
-const REMINDER_ADVISORY_LOCK_KEY = 884201;
+export const MAX_DELIVERY_BATCH_ATTEMPTS = 3;
+export const RETRY_BACKOFF_MS = 5 * 60 * 1000;
+
+/**
+ * Decides whether an existing delivery log is already handled.
+ * SENT/SKIPPED are final. FAILED (or a PENDING row left by a crash) is retried
+ * with a 5-minute backoff, up to 3 delivery batches in total.
+ */
+export function isLogHandled(log, now = new Date()) {
+  if (!log || !log.status) return false;
+  if (log.status === 'SENT' || log.status === 'SKIPPED') return true;
+  if ((log.attempts || 0) >= MAX_DELIVERY_BATCH_ATTEMPTS) return true;
+  const updatedMs = log.updated_at ? new Date(log.updated_at).getTime() : 0;
+  return now.getTime() - updatedMs < RETRY_BACKOFF_MS;
+}
 
 /**
  * Extract date/time parts strictly in Asia/Kolkata timezone.
@@ -137,7 +151,8 @@ export function evaluateEmployeeReminderEligibility({
 
 /**
  * Runs a scheduled reminder batch for a specific reminderType (CHECK_IN_REMINDER | BREAK_REMINDER | CHECK_OUT_REMINDER).
- * Safe to invoke repeatedly: uses advisory lock + UNIQUE(employee_id, work_date, reminder_type) to prevent duplicates.
+ * Safe to invoke repeatedly: the UNIQUE(employee_id, work_date, reminder_type) log row is claimed atomically,
+ * so overlapping instances can never double-send. FAILED deliveries are retried (backoff + max attempts).
  */
 export async function runEmployeeReminderBatch(reminderType, { now = new Date(), pushSender = sendWebPush } = {}) {
   const spec = REMINDER_DEFINITIONS[reminderType];
@@ -156,13 +171,9 @@ export async function runEmployeeReminderBatch(reminderType, { now = new Date(),
     return { ...summary, skippedReason: 'COMPANY_HOLIDAY' };
   }
 
-  // Acquire session-level advisory lock so concurrent instances do not overlap
-  const lockRes = await query('SELECT pg_try_advisory_lock($1) AS locked', [REMINDER_ADVISORY_LOCK_KEY]);
-  if (!lockRes.rows[0]?.locked) {
-    return { ...summary, skippedReason: 'LOCK_BUSY' };
-  }
-
-  try {
+  // No session advisory lock: it is unsafe with pooled connections (lock and unlock can land on
+  // different sessions). Concurrent instances are made safe by the UNIQUE log row + atomic claim below.
+  {
     // Query ONLY active EMPLOYEE accounts (never HR_ADMIN or SUPER_ADMIN)
     const candidates = (await query(
       `SELECT
@@ -187,13 +198,15 @@ export async function runEmployeeReminderBatch(reminderType, { now = new Date(),
              AND r.request_type IN ('LEAVE', 'HOLIDAY')
              AND $1::date BETWEEN r.start_date AND r.end_date
          ) AS on_approved_leave,
-         EXISTS (
-           SELECT 1 FROM employee_notification_logs l
-           WHERE l.employee_id = e.id AND l.work_date = $1::date AND l.reminder_type = $2
-         ) AS already_logged
+         lg.id AS log_id,
+         lg.status AS log_status,
+         lg.attempts AS log_attempts,
+         lg.updated_at AS log_updated_at
        FROM employees e
        LEFT JOIN employee_notification_preferences p ON p.employee_id = e.id
        LEFT JOIN attendances a ON a.employee_id = e.id AND a.work_date = $1::date
+       LEFT JOIN employee_notification_logs lg
+         ON lg.employee_id = e.id AND lg.work_date = $1::date AND lg.reminder_type = $2
        WHERE e.role = 'EMPLOYEE' AND e.is_active = TRUE`,
       [workDate, reminderType]
     )).rows;
@@ -207,7 +220,10 @@ export async function runEmployeeReminderBatch(reminderType, { now = new Date(),
         preferenceEnabled: row.pref_enabled,
         reminderTypeEnabled: row.pref_type_enabled,
         onApprovedLeaveOrHoliday: row.on_approved_leave,
-        alreadySentToday: row.already_logged,
+        alreadySentToday: isLogHandled(
+          row.log_id ? { status: row.log_status, attempts: row.log_attempts, updated_at: row.log_updated_at } : null,
+          now
+        ),
         attendance: row.attendance_id
           ? { current_state: row.current_state, check_in: row.check_in, check_out: row.check_out }
           : null,
@@ -220,28 +236,44 @@ export async function runEmployeeReminderBatch(reminderType, { now = new Date(),
         continue;
       }
 
-      // Reserve unique delivery log row atomically (DB-level duplicate prevention)
-      const logInsert = await query(
-        `INSERT INTO employee_notification_logs
-           (employee_id, work_date, reminder_type, status, attempts, channel, title, message, target_url)
-         VALUES ($1, $2::date, $3, 'PENDING', 0, 'WEB_PUSH', $4, $5, $6)
-         ON CONFLICT (employee_id, work_date, reminder_type) DO NOTHING
-         RETURNING id`,
-        [row.id, workDate, reminderType, spec.title, spec.message, spec.targetUrl]
-      );
+      // Atomically claim the delivery log row (DB-level duplicate prevention across instances)
+      const isRetry = Boolean(row.log_id);
+      let claim;
+      if (isRetry) {
+        // Retry of a FAILED / stale PENDING row: only one instance can win this conditional update
+        claim = await query(
+          `UPDATE employee_notification_logs
+           SET status = 'PENDING', attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1 AND status IN ('FAILED', 'PENDING') AND attempts < $2
+             AND updated_at < CURRENT_TIMESTAMP - ($3 || ' milliseconds')::interval
+           RETURNING id`,
+          [row.log_id, MAX_DELIVERY_BATCH_ATTEMPTS, String(RETRY_BACKOFF_MS)]
+        );
+      } else {
+        claim = await query(
+          `INSERT INTO employee_notification_logs
+             (employee_id, work_date, reminder_type, status, attempts, channel, title, message, target_url)
+           VALUES ($1, $2::date, $3, 'PENDING', 1, 'WEB_PUSH', $4, $5, $6)
+           ON CONFLICT (employee_id, work_date, reminder_type) DO NOTHING
+           RETURNING id`,
+          [row.id, workDate, reminderType, spec.title, spec.message, spec.targetUrl]
+        );
+      }
 
-      if (!logInsert.rows.length) {
+      if (!claim.rows.length) {
         summary.skipped += 1;
         continue;
       }
-      const logId = logInsert.rows[0].id;
+      const logId = claim.rows[0].id;
 
-      // Always deliver in-app notification record for the employee
-      await query(
-        `INSERT INTO notifications (recipient_id, title, message, category)
-         VALUES ($1, $2, $3, 'ATTENDANCE')`,
-        [row.id, spec.title, spec.message]
-      );
+      // In-app notification is created once (first attempt only) so retries never duplicate it
+      if (!isRetry) {
+        await query(
+          `INSERT INTO notifications (recipient_id, title, message, category)
+           VALUES ($1, $2, $3, 'ATTENDANCE')`,
+          [row.id, spec.title, spec.message]
+        );
+      }
 
       // Deliver native Web Push to all active subscribed devices for this employee
       const subs = (await query(
@@ -252,7 +284,6 @@ export async function runEmployeeReminderBatch(reminderType, { now = new Date(),
       )).rows;
 
       let pushSucceeded = false;
-      let totalAttempts = 0;
       let lastError = null;
 
       if (subs.length > 0) {
@@ -266,7 +297,6 @@ export async function runEmployeeReminderBatch(reminderType, { now = new Date(),
 
         for (const sub of subs) {
           const delivery = await pushSender(sub, pushPayload);
-          totalAttempts += delivery.attempts || 1;
           if (delivery.ok) {
             pushSucceeded = true;
             await query('UPDATE push_subscriptions SET last_used_at = CURRENT_TIMESTAMP WHERE id = $1', [sub.id]);
@@ -279,18 +309,18 @@ export async function runEmployeeReminderBatch(reminderType, { now = new Date(),
         }
       }
 
+      // No subscribed device -> the in-app notification already delivered it (SENT, channel IN_APP).
       const finalStatus = subs.length === 0 || pushSucceeded ? 'SENT' : 'FAILED';
       const channel = pushSucceeded ? 'WEB_PUSH' : 'IN_APP';
       await query(
         `UPDATE employee_notification_logs
-         SET status = $1,
-             attempts = $2,
-             channel = $3,
-             last_error = $4,
-             sent_at = CASE WHEN $1 = 'SENT' THEN CURRENT_TIMESTAMP ELSE NULL END,
+         SET status = $1::varchar,
+             channel = $2,
+             last_error = $3,
+             sent_at = CASE WHEN $1::varchar = 'SENT' THEN CURRENT_TIMESTAMP ELSE NULL END,
              updated_at = CURRENT_TIMESTAMP
-         WHERE id = $5`,
-        [finalStatus, Math.max(1, totalAttempts), channel, finalStatus === 'SENT' ? null : lastError, logId]
+         WHERE id = $4`,
+        [finalStatus, channel, finalStatus === 'SENT' ? null : lastError, logId]
       );
 
       if (finalStatus === 'SENT') summary.sent += 1;
@@ -298,8 +328,6 @@ export async function runEmployeeReminderBatch(reminderType, { now = new Date(),
     }
 
     return summary;
-  } finally {
-    await query('SELECT pg_advisory_unlock($1)', [REMINDER_ADVISORY_LOCK_KEY]).catch(() => {});
   }
 }
 

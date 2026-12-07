@@ -1,5 +1,5 @@
 import { query } from '../db/index.js';
-import { getVapidConfig, validatePushSubscriptionInput } from '../services/webPushService.js';
+import { getVapidConfig, sendWebPush, validatePushSubscriptionInput } from '../services/webPushService.js';
 
 function assertEmployeeRole(req, res) {
   if (!req.user || req.user.role !== 'EMPLOYEE') {
@@ -117,7 +117,7 @@ export async function saveMyPushSubscription(req, res) {
     }
     const userAgent = String(req.get('user-agent') || '').slice(0, 300) || null;
 
-    await query(
+    const saved = await query(
       `INSERT INTO push_subscriptions (employee_id, endpoint, p256dh, auth, user_agent, is_active, updated_at)
        VALUES ($1, $2, $3, $4, $5, TRUE, CURRENT_TIMESTAMP)
        ON CONFLICT (endpoint)
@@ -127,9 +127,13 @@ export async function saveMyPushSubscription(req, res) {
          auth = EXCLUDED.auth,
          user_agent = EXCLUDED.user_agent,
          is_active = TRUE,
-         updated_at = CURRENT_TIMESTAMP`,
+         updated_at = CURRENT_TIMESTAMP
+       WHERE push_subscriptions.employee_id = EXCLUDED.employee_id
+          OR (push_subscriptions.p256dh = EXCLUDED.p256dh AND push_subscriptions.auth = EXCLUDED.auth)
+       RETURNING id`,
       [req.user.id, check.endpoint, check.p256dh, check.auth, userAgent]
     );
+    if (!saved.rowCount) return res.status(409).json({ success: false, error: 'This device subscription could not be verified.' });
 
     const countRes = await query(
       'SELECT COUNT(*)::int AS active_subscriptions FROM push_subscriptions WHERE employee_id = $1 AND is_active = TRUE',
@@ -150,19 +154,57 @@ export async function removeMyPushSubscription(req, res) {
   if (!assertEmployeeRole(req, res)) return;
   try {
     const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
-    if (endpoint) {
-      await query(
-        'UPDATE push_subscriptions SET is_active = FALSE, updated_at = CURRENT_TIMESTAMP WHERE employee_id = $1 AND endpoint = $2',
-        [req.user.id, endpoint]
-      );
-    } else {
-      await query(
-        'UPDATE push_subscriptions SET is_active = FALSE, updated_at = CURRENT_TIMESTAMP WHERE employee_id = $1',
-        [req.user.id]
-      );
-    }
+    if (!endpoint || endpoint.length > 2048) return res.status(400).json({ success: false, error: 'A device endpoint is required.' });
+    await query(
+      'UPDATE push_subscriptions SET is_active = FALSE, updated_at = CURRENT_TIMESTAMP WHERE employee_id = $1 AND endpoint = $2',
+      [req.user.id, endpoint]
+    );
     return res.json({ success: true, message: 'Push subscription removed.' });
   } catch {
     return res.status(500).json({ success: false, error: 'Could not remove push subscription.' });
+  }
+}
+
+async function findMyPushSubscription(req) {
+  const endpoint = req.body?.endpoint;
+  if (typeof endpoint !== 'string' || !endpoint || endpoint.length > 2048) return null;
+  const result = await query(
+    `SELECT id, endpoint, p256dh, auth, updated_at::text AS updated_at FROM push_subscriptions
+     WHERE employee_id = $1 AND endpoint = $2 AND is_active = TRUE`,
+    [req.user.id, endpoint]
+  );
+  return result.rows[0] || null;
+}
+
+export async function getMyPushSubscriptionStatus(req, res) {
+  try {
+    const subscription = await findMyPushSubscription(req);
+    return res.json({ success: true, data: { active: Boolean(subscription) } });
+  } catch {
+    return res.status(500).json({ success: false, error: 'Could not check this device’s push registration.' });
+  }
+}
+
+export async function sendMyTestPush(req, res) {
+  try {
+    const subscription = await findMyPushSubscription(req);
+    if (!subscription) return res.status(404).json({ success: false, error: 'Enable push alerts on this device first.' });
+    const result = await sendWebPush(subscription, {
+      title: 'KNOOVIQ Attendance',
+      body: 'Your device received a KNOOVIQ push alert.',
+      url: '/?tab=notifications',
+      tag: 'knooviq-test-push',
+    }, { maxRetries: 0 });
+    if (result.expired) {
+      await query(
+        'UPDATE push_subscriptions SET is_active = FALSE, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND employee_id = $2 AND updated_at = $3',
+        [subscription.id, req.user.id, subscription.updated_at]
+      );
+      return res.status(410).json({ success: false, error: 'This device registration expired. Enable push alerts again.' });
+    }
+    if (!result.ok) return res.status(502).json({ success: false, error: 'The push service could not accept the test alert. Try again shortly.' });
+    return res.json({ success: true, message: 'Test sent. Check this device’s notification tray.' });
+  } catch {
+    return res.status(500).json({ success: false, error: 'Could not send the test alert.' });
   }
 }
