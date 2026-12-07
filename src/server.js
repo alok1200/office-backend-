@@ -25,8 +25,10 @@ import requestRoutes from './routes/requestRoutes.js';
 import employeeRoutes from './routes/employeeRoutes.js';
 import holidayRoutes from './routes/holidayRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
+import employeeNotificationRoutes from './routes/employeeNotificationRoutes.js';
 import payrollRoutes from './routes/payrollRoutes.js';
 import { officeWifiIngressStatus } from './services/officeNetworks.js';
+import { startEmployeeReminderScheduler, stopEmployeeReminderScheduler } from './services/employeeReminderScheduler.js';
 
 
 dotenv.config();
@@ -88,6 +90,7 @@ app.get('/api/health', async (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/employee-notifications', employeeNotificationRoutes);
 app.use('/api/office-location', officeLocationRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/requests', requestRoutes);
@@ -221,18 +224,21 @@ async function start(port = Number(PORT)) {
   }
 
   await runMigrationsAndSeed();
+  startEmployeeReminderScheduler();
   try {
     for (const { server, port, protocol } of listeners) {
       await once(server.listen(port), 'listening');
       console.log(`[Server] KNOOVIQ Attendance listening on port ${server.address().port} (${protocol}).`);
     }
   } catch (error) {
+    stopEmployeeReminderScheduler();
     for (const { server } of listeners) if (server.listening) server.close();
     throw error;
   }
 
   const shutdown = (signal) => {
     console.log(`[Server] Received ${signal}. Shutting down gracefully...`);
+    stopEmployeeReminderScheduler();
     Promise.all(listeners.map(({ server }) => new Promise(resolve => server.close(resolve))))
       .then(() => pool.end()).finally(() => process.exit(0));
   };

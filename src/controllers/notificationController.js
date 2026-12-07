@@ -40,3 +40,29 @@ export async function markNotificationAsRead(req, res) {
     });
   }
 }
+
+export async function markAllNotificationsAsRead(req, res) {
+  try {
+    await query(
+      `INSERT INTO notification_reads (notification_id, employee_id)
+       SELECT n.id, $1
+       FROM notifications n
+       WHERE (n.recipient_id = $1 OR n.recipient_id IS NULL)
+         AND NOT EXISTS (
+           SELECT 1 FROM notification_reads nr
+           WHERE nr.notification_id = n.id AND nr.employee_id = $1
+         )
+       ON CONFLICT DO NOTHING`,
+      [req.user.id]
+    );
+    res.json({
+      success: true,
+      message: 'All notifications marked as read.'
+    });
+  } catch {
+    res.status(500).json({
+      success: false,
+      error: 'Could not mark all notifications as read. Please retry.'
+    });
+  }
+}

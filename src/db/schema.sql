@@ -412,3 +412,58 @@ CREATE TABLE IF NOT EXISTS payment_provider_settings (
 INSERT INTO payment_provider_settings (provider, is_active, mode)
   VALUES ('RAZORPAYX', TRUE, 'TEST'), ('CASHFREE', FALSE, 'TEST')
   ON CONFLICT (provider) DO NOTHING;
+
+-- ============================================================================
+-- Employee-Only Automated Attendance Notifications (Web Push & Scheduler)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS employee_notification_preferences (
+  employee_id INTEGER PRIMARY KEY REFERENCES employees(id) ON DELETE CASCADE,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  check_in_reminder BOOLEAN NOT NULL DEFAULT TRUE,
+  break_reminder BOOLEAN NOT NULL DEFAULT TRUE,
+  check_out_reminder BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id SERIAL PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  last_used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_active_emp
+  ON push_subscriptions(employee_id) WHERE is_active = TRUE;
+
+CREATE TABLE IF NOT EXISTS employee_notification_logs (
+  id SERIAL PRIMARY KEY,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  work_date DATE NOT NULL,
+  reminder_type VARCHAR(40) NOT NULL CHECK (reminder_type IN ('CHECK_IN_REMINDER', 'BREAK_REMINDER', 'CHECK_OUT_REMINDER')),
+  status VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENT', 'FAILED', 'SKIPPED')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  channel VARCHAR(30) NOT NULL DEFAULT 'WEB_PUSH',
+  title VARCHAR(255) NOT NULL,
+  message TEXT NOT NULL,
+  target_url TEXT NOT NULL,
+  last_error TEXT,
+  sent_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT unique_emp_reminder_day UNIQUE (employee_id, work_date, reminder_type)
+);
+CREATE INDEX IF NOT EXISTS idx_emp_notif_logs_date_type
+  ON employee_notification_logs(work_date, reminder_type);
+
+CREATE TABLE IF NOT EXISTS push_vapid_keys (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  public_key TEXT NOT NULL,
+  private_key TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT 'mailto:admin@knooviq.com',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
