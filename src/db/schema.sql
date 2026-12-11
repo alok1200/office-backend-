@@ -421,9 +421,11 @@ CREATE TABLE IF NOT EXISTS employee_notification_preferences (
   enabled BOOLEAN NOT NULL DEFAULT TRUE,
   check_in_reminder BOOLEAN NOT NULL DEFAULT TRUE,
   break_reminder BOOLEAN NOT NULL DEFAULT TRUE,
+  break_complete_reminder BOOLEAN NOT NULL DEFAULT TRUE,
   check_out_reminder BOOLEAN NOT NULL DEFAULT TRUE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE employee_notification_preferences ADD COLUMN IF NOT EXISTS break_complete_reminder BOOLEAN NOT NULL DEFAULT TRUE;
 
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id SERIAL PRIMARY KEY,
@@ -444,7 +446,7 @@ CREATE TABLE IF NOT EXISTS employee_notification_logs (
   id SERIAL PRIMARY KEY,
   employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
   work_date DATE NOT NULL,
-  reminder_type VARCHAR(40) NOT NULL CHECK (reminder_type IN ('CHECK_IN_REMINDER', 'BREAK_REMINDER', 'CHECK_OUT_REMINDER')),
+  reminder_type VARCHAR(40) NOT NULL CHECK (reminder_type IN ('CHECK_IN_REMINDER', 'BREAK_REMINDER', 'BREAK_COMPLETE_REMINDER', 'CHECK_OUT_REMINDER')),
   status VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENT', 'FAILED', 'SKIPPED')),
   attempts INTEGER NOT NULL DEFAULT 0,
   channel VARCHAR(30) NOT NULL DEFAULT 'WEB_PUSH',
@@ -457,6 +459,9 @@ CREATE TABLE IF NOT EXISTS employee_notification_logs (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT unique_emp_reminder_day UNIQUE (employee_id, work_date, reminder_type)
 );
+ALTER TABLE employee_notification_logs DROP CONSTRAINT IF EXISTS employee_notification_logs_reminder_type_check;
+ALTER TABLE employee_notification_logs ADD CONSTRAINT employee_notification_logs_reminder_type_check
+  CHECK (reminder_type IN ('CHECK_IN_REMINDER', 'BREAK_REMINDER', 'BREAK_COMPLETE_REMINDER', 'CHECK_OUT_REMINDER'));
 CREATE INDEX IF NOT EXISTS idx_emp_notif_logs_date_type
   ON employee_notification_logs(work_date, reminder_type);
 

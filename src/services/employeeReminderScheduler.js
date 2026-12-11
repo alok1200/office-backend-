@@ -1,7 +1,8 @@
-import { query, transaction } from '../db/index.js';
+import { query } from '../db/index.js';
 import { sendWebPush } from './webPushService.js';
 
 export const REMINDER_TIMEZONE = 'Asia/Kolkata';
+export const REMINDER_GRACE_MINUTES = 5;
 
 export const REMINDER_DEFINITIONS = Object.freeze({
   CHECK_IN_REMINDER: {
@@ -21,6 +22,15 @@ export const REMINDER_DEFINITIONS = Object.freeze({
     title: 'KNOOVIQ — Break Reminder',
     message: "It's time for your break! Please start your break and update your break status.",
     targetUrl: '/?tab=dashboard&action=break',
+  },
+  BREAK_COMPLETE_REMINDER: {
+    type: 'BREAK_COMPLETE_REMINDER',
+    hour: 14,
+    minute: 30,
+    prefColumn: 'break_complete_reminder',
+    title: 'KNOOVIQ — Break Complete Reminder',
+    message: 'Your break is over! Please end your break and resume work.',
+    targetUrl: '/?tab=dashboard&action=break-complete',
   },
   CHECK_OUT_REMINDER: {
     type: 'CHECK_OUT_REMINDER',
@@ -76,16 +86,19 @@ export function getIstParts(date = new Date()) {
 }
 
 /**
- * Returns the reminder type due at the given IST timestamp (11:00–11:59, 14:00–14:59, 20:00–20:59),
- * or null on Sundays or outside scheduled reminder hours.
+ * Returns the reminder type due at the given IST timestamp, or null.
+ * Accurate match: scheduled minute within a small grace window (default 5 min) so
+ * reminders fire on time and survive brief restarts, but never late. Sundays skipped.
  * Duplicate delivery is prevented atomically by UNIQUE(employee_id, work_date, reminder_type).
  */
-export function getDueReminderType(date = new Date()) {
-  const { hour, dayOfWeek } = getIstParts(date);
+export function getDueReminderType(date = new Date(), graceMinutes = REMINDER_GRACE_MINUTES) {
+  const { hour, minute, dayOfWeek } = getIstParts(date);
   if (dayOfWeek === 0) return null; // Sunday weekly off
-  if (hour === 11) return 'CHECK_IN_REMINDER';
-  if (hour === 14) return 'BREAK_REMINDER';
-  if (hour === 20) return 'CHECK_OUT_REMINDER';
+  for (const spec of Object.values(REMINDER_DEFINITIONS)) {
+    if (hour === spec.hour && minute >= spec.minute && minute < spec.minute + graceMinutes) {
+      return spec.type;
+    }
+  }
   return null;
 }
 
@@ -139,6 +152,11 @@ export function evaluateEmployeeReminderEligibility({
       : { eligible: true, reason: 'DUE' };
   }
 
+  if (reminderType === 'BREAK_COMPLETE_REMINDER') {
+    if (state === 'ON_BREAK') return { eligible: true, reason: 'DUE' };
+    return { eligible: false, reason: 'BREAK_ALREADY_ENDED_OR_NOT_ON_BREAK' };
+  }
+
   if (reminderType === 'CHECK_OUT_REMINDER') {
     const hasCheckedOut = Boolean(attendance?.check_out) || state === 'CHECKED_OUT';
     return hasCheckedOut
@@ -183,7 +201,13 @@ export async function runEmployeeReminderBatch(reminderType, { now = new Date(),
          e.can_record_attendance,
          e.attendance_enabled,
          COALESCE(p.enabled, TRUE) AS pref_enabled,
-         COALESCE(p.${spec.prefColumn}, TRUE) AS pref_type_enabled,
+         CASE $2
+           WHEN 'CHECK_IN_REMINDER' THEN COALESCE(p.check_in_reminder, TRUE)
+           WHEN 'BREAK_REMINDER' THEN COALESCE(p.break_reminder, TRUE)
+           WHEN 'BREAK_COMPLETE_REMINDER' THEN COALESCE(p.break_complete_reminder, TRUE)
+           WHEN 'CHECK_OUT_REMINDER' THEN COALESCE(p.check_out_reminder, TRUE)
+           ELSE TRUE
+         END AS pref_type_enabled,
          a.id AS attendance_id,
          a.current_state,
          a.check_in,
@@ -332,22 +356,29 @@ export async function runEmployeeReminderBatch(reminderType, { now = new Date(),
 }
 
 let schedulerTimer = null;
+let tickRunning = false;
 
 /**
  * Starts the backend Asia/Kolkata reminder scheduler (runs immediately on boot, then every 30 seconds).
+ * Accurate IST match (scheduled minute + grace window) with in-process overlap guard.
  */
 export function startEmployeeReminderScheduler() {
   if (schedulerTimer) return schedulerTimer;
   const tick = async () => {
+    if (tickRunning) return;
+    tickRunning = true;
     try {
-      const dueType = getDueReminderType(new Date());
+      const now = new Date();
+      const dueType = getDueReminderType(now);
       if (!dueType) return;
-      const result = await runEmployeeReminderBatch(dueType);
+      const result = await runEmployeeReminderBatch(dueType, { now });
       if (result.sent > 0 || result.failed > 0) {
-        console.log(`[EmployeeReminderScheduler] ${dueType} (${result.workDate}): sent=${result.sent}, skipped=${result.skipped}, failed=${result.failed}`);
+        console.log(`[EmployeeReminderScheduler] ${dueType} (${result.workDate} IST): sent=${result.sent}, skipped=${result.skipped}, failed=${result.failed}`);
       }
     } catch (err) {
       console.error('[EmployeeReminderScheduler] Tick failed:', err.message);
+    } finally {
+      tickRunning = false;
     }
   };
 

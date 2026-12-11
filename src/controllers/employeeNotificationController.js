@@ -27,7 +27,7 @@ export async function getMyNotificationPreferences(req, res) {
   try {
     const [prefRes, subRes] = await Promise.all([
       query(
-        `SELECT enabled, check_in_reminder, break_reminder, check_out_reminder, updated_at
+        `SELECT enabled, check_in_reminder, break_reminder, break_complete_reminder, check_out_reminder, updated_at
          FROM employee_notification_preferences
          WHERE employee_id = $1`,
         [req.user.id]
@@ -44,6 +44,7 @@ export async function getMyNotificationPreferences(req, res) {
       enabled: true,
       check_in_reminder: true,
       break_reminder: true,
+      break_complete_reminder: true,
       check_out_reminder: true,
       updated_at: null,
     };
@@ -65,7 +66,7 @@ export async function updateMyNotificationPreferences(req, res) {
   try {
     const body = req.body || {};
     const existing = (await query(
-      `SELECT enabled, check_in_reminder, break_reminder, check_out_reminder
+      `SELECT enabled, check_in_reminder, break_reminder, break_complete_reminder, check_out_reminder
        FROM employee_notification_preferences
        WHERE employee_id = $1`,
       [req.user.id]
@@ -73,6 +74,7 @@ export async function updateMyNotificationPreferences(req, res) {
       enabled: true,
       check_in_reminder: true,
       break_reminder: true,
+      break_complete_reminder: true,
       check_out_reminder: true,
     };
 
@@ -80,22 +82,24 @@ export async function updateMyNotificationPreferences(req, res) {
       enabled: typeof body.enabled === 'boolean' ? body.enabled : existing.enabled,
       check_in_reminder: typeof body.check_in_reminder === 'boolean' ? body.check_in_reminder : existing.check_in_reminder,
       break_reminder: typeof body.break_reminder === 'boolean' ? body.break_reminder : existing.break_reminder,
+      break_complete_reminder: typeof body.break_complete_reminder === 'boolean' ? body.break_complete_reminder : existing.break_complete_reminder,
       check_out_reminder: typeof body.check_out_reminder === 'boolean' ? body.check_out_reminder : existing.check_out_reminder,
     };
 
     const saved = (await query(
       `INSERT INTO employee_notification_preferences
-         (employee_id, enabled, check_in_reminder, break_reminder, check_out_reminder, updated_at)
-       VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
+         (employee_id, enabled, check_in_reminder, break_reminder, break_complete_reminder, check_out_reminder, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
        ON CONFLICT (employee_id)
        DO UPDATE SET
          enabled = EXCLUDED.enabled,
          check_in_reminder = EXCLUDED.check_in_reminder,
          break_reminder = EXCLUDED.break_reminder,
+         break_complete_reminder = EXCLUDED.break_complete_reminder,
          check_out_reminder = EXCLUDED.check_out_reminder,
          updated_at = CURRENT_TIMESTAMP
-       RETURNING enabled, check_in_reminder, break_reminder, check_out_reminder, updated_at`,
-      [req.user.id, next.enabled, next.check_in_reminder, next.break_reminder, next.check_out_reminder]
+       RETURNING enabled, check_in_reminder, break_reminder, break_complete_reminder, check_out_reminder, updated_at`,
+      [req.user.id, next.enabled, next.check_in_reminder, next.break_reminder, next.break_complete_reminder, next.check_out_reminder]
     )).rows[0];
 
     res.json({
